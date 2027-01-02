@@ -3,6 +3,7 @@ import { zipSync, strToU8 } from 'fflate';
 import {
   extractCodeArtifacts,
   extractClaudeTurnStatus,
+  guessPathFromContext,
   isExperimentalCodingSource,
   isProviderStreaming,
   shouldAutoCaptureCodingSnapshot,
@@ -110,6 +111,31 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(artifacts).toHaveLength(1);
     expect(artifacts[0].path).toBe('src/auth.ts');
     expect(artifacts[0].lang).toBe('ts');
+  });
+
+  it.each(['httpClient.ts', 'http/server.ts', 'httpsHelper.js', 'server.ts'])(
+    'preserves %s in code headers and nearby text',
+    (path) => {
+      expect(guessPathFromContext(path, '', '')).toBe(path);
+      expect(guessPathFromContext('', `Updated ${path}:`, '')).toBe(path);
+    },
+  );
+
+  it.each(['http://example.org/server.ts', 'HTTPS://example.org/server.ts'])(
+    'ignores a file directive with the URL %s and checks the header',
+    (url) => {
+      expect(guessPathFromContext('server.ts', '', `// file: ${url}`)).toBe('server.ts');
+    },
+  );
+
+  it.each(['https://example.org/server.ts', ''])('uses an unnamed block fallback for "%s"', (text) => {
+    const doc = parseHtml(`
+      <div data-testid="assistant-message">
+        <p>${text}</p>
+        <pre><code class="language-ts">export const a = 42;</code></pre>
+      </div>
+    `);
+    expect(extractCodeArtifacts('claude', doc, 1_000).artifacts[0].path).toBe('untitled-1.ts');
   });
 
   it('reports selectors_broken when assistant messages fail to match on non-empty page', () => {
