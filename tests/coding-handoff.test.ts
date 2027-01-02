@@ -3,6 +3,7 @@ import { zipSync, strToU8 } from 'fflate';
 import {
   extractCodeArtifacts,
   extractClaudeTurnStatus,
+  guessPathFromContext,
   isExperimentalCodingSource,
   isProviderStreaming,
   shouldAutoCaptureCodingSnapshot,
@@ -112,6 +113,31 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(artifacts[0].lang).toBe('ts');
   });
 
+  it.each(['httpClient.ts', 'http/server.ts', 'httpsHelper.js', 'server.ts'])(
+    'preserves %s in code headers and nearby text',
+    (path) => {
+      expect(guessPathFromContext(path, '', '')).toBe(path);
+      expect(guessPathFromContext('', `Updated ${path}:`, '')).toBe(path);
+    },
+  );
+
+  it.each(['http://example.org/server.ts', 'HTTPS://example.org/server.ts'])(
+    'ignores a file directive with the URL %s and checks the header',
+    (url) => {
+      expect(guessPathFromContext('server.ts', '', `// file: ${url}`)).toBe('server.ts');
+    },
+  );
+
+  it.each(['https://example.org/server.ts', ''])('uses an unnamed block fallback for "%s"', (text) => {
+    const doc = parseHtml(`
+      <div data-testid="assistant-message">
+        <p>${text}</p>
+        <pre><code class="language-ts">export const a = 42;</code></pre>
+      </div>
+    `);
+    expect(extractCodeArtifacts('claude', doc, 1_000).artifacts[0].path).toBe('untitled-1.ts');
+  });
+
   it('reports selectors_broken when assistant messages fail to match on non-empty page', () => {
     const brokenDoc = parseHtml(`<div>${'hello world '.repeat(30)}</div>`);
     const { health } = extractCodeArtifacts('chatgpt', brokenDoc, 1_000);
@@ -216,18 +242,21 @@ describe('Coding-Aware Handoff (Phase A)', () => {
   });
 
   it('versions artifacts with 1-line changeSummary and changed line ranges', () => {
-    const v1 = versionArtifacts([], [
-      {
-        id: 'claude:app.ts',
-        path: 'app.ts',
-        lang: 'ts',
-        content: 'const x = 1;\nconst y = 2;\nconst z = 3;',
-        source: 'chat-block',
-        version: 1,
-        status: 'created',
-        updatedAt: 1000,
-      },
-    ]);
+    const v1 = versionArtifacts(
+      [],
+      [
+        {
+          id: 'claude:app.ts',
+          path: 'app.ts',
+          lang: 'ts',
+          content: 'const x = 1;\nconst y = 2;\nconst z = 3;',
+          source: 'chat-block',
+          version: 1,
+          status: 'created',
+          updatedAt: 1000,
+        },
+      ],
+    );
     const v2 = versionArtifacts(v1, [
       {
         id: 'claude:app.ts',
@@ -250,19 +279,22 @@ describe('Coding-Aware Handoff (Phase A)', () => {
   });
 
   it('keeps unchanged status and version when incoming artifact content matches previous', () => {
-    const v1 = versionArtifacts([], [
-      {
-        id: 'claude:app.ts',
-        path: 'app.ts',
-        lang: 'ts',
-        content: 'const x = 1;',
-        source: 'chat-block',
-        version: 1,
-        status: 'created',
-        messageIndex: 1,
-        updatedAt: 1000,
-      },
-    ]);
+    const v1 = versionArtifacts(
+      [],
+      [
+        {
+          id: 'claude:app.ts',
+          path: 'app.ts',
+          lang: 'ts',
+          content: 'const x = 1;',
+          source: 'chat-block',
+          version: 1,
+          status: 'created',
+          messageIndex: 1,
+          updatedAt: 1000,
+        },
+      ],
+    );
     v1[0].version = 3;
     const v2 = versionArtifacts(v1, [
       {
@@ -286,18 +318,21 @@ describe('Coding-Aware Handoff (Phase A)', () => {
   });
 
   it('retains previously captured artifacts omitted from incoming with unchanged status', () => {
-    const v1 = versionArtifacts([], [
-      {
-        id: 'claude:prev.ts',
-        path: 'prev.ts',
-        lang: 'ts',
-        content: 'export const keep = true;',
-        source: 'chat-block',
-        version: 1,
-        status: 'created',
-        updatedAt: 1000,
-      },
-    ]);
+    const v1 = versionArtifacts(
+      [],
+      [
+        {
+          id: 'claude:prev.ts',
+          path: 'prev.ts',
+          lang: 'ts',
+          content: 'export const keep = true;',
+          source: 'chat-block',
+          version: 1,
+          status: 'created',
+          updatedAt: 1000,
+        },
+      ],
+    );
     const before = structuredClone(v1);
     const v2 = versionArtifacts(v1, [
       {
@@ -384,6 +419,49 @@ describe('Coding-Aware Handoff (Phase A)', () => {
       isStale: false,
     });
     expect(parse('\r\n')).toEqual(lf);
+  });
+
+  it.each([
+    'npm test | tee results.log',
+    'pnpm test || pnpm run lint',
+    'node -e "console.log(1); console.log(2)"',
+    'pnpm test && pnpm run lint',
+  ])('preserves shell operators in a checkpoint command: %s', (command) => {
+    const progress = parseCheckpointReply(
+      [{ role: 'assistant', text: `<<<HANDOFF_STATUS>>>\nhow_to_run: ${command}\n<<<END_HANDOFF_STATUS>>>` }],
+      1000,
+    );
+    expect(progress?.runInstructions).toEqual([command]);
+  });
+
+  it.each(['\n', '\r\n'])('preserves ordered checkpoint command bullets and rendered instructions (%j)', (eol) => {
+    const commands = [
+      'npm test | tee results.log',
+      'pnpm test || pnpm run lint',
+      'node -e "console.log(1); console.log(2)"',
+    ];
+    const text = [
+      '<<<HANDOFF_STATUS>>>',
+      'goal: Fix tests',
+      'stack: TypeScript; Vitest | Node',
+      'how_to_run:',
+      `- ${commands[0]}`,
+      `  * ${commands[1]}`,
+      `- ${commands[2]}`,
+      '<<<END_HANDOFF_STATUS>>>',
+    ].join(eol);
+    const progress = parseCheckpointReply([{ role: 'assistant', text }], 1000)!;
+    expect(progress.stack).toEqual(['TypeScript', 'Vitest', 'Node']);
+    expect(progress.runInstructions).toEqual(commands);
+
+    const capsule = renderCodingCapsule({
+      chatId: 'fixture',
+      provider: 'chatgpt',
+      targetProvider: 'chatgpt',
+      progress,
+      artifacts: [],
+    });
+    expect(capsule.text).toContain(`How to run:\n${commands.map((command) => `- ${command}`).join('\n')}`);
   });
 
   it('preserves complete heuristic run instructions and distinct commands', () => {
@@ -623,6 +701,71 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(parsed!.capturedAt).toBe(9000);
   });
 
+  it('preserves file-change notes from single and multiline checkpoint fields', () => {
+    const single = parseCheckpointReply(
+      [
+        {
+          role: 'assistant',
+          text: '<<<HANDOFF_STATUS>>>\ngoal: Parse CSV\nstack: TypeScript\ndone: Added tests\nfiles_changed: parser.ts - fixed CSV quoting\n<<<END_HANDOFF_STATUS>>>',
+        },
+      ],
+      9000,
+    );
+    expect(single?.filesChanged).toEqual(['parser.ts - fixed CSV quoting']);
+    expect(single?.confidence).toBe('high');
+
+    const multiline = parseCheckpointReply(
+      [
+        {
+          role: 'assistant',
+          text: [
+            '<<<HANDOFF_STATUS>>>',
+            'goal: Parse CSV',
+            'files_changed:',
+            '- parser.ts - fixed CSV quoting',
+            '  reason: commas inside quoted fields were split incorrectly',
+            '  and handles escaped delimiters',
+            '- tests/parser.test.ts - added regression coverage',
+            'done: Added tests',
+            '<<<END_HANDOFF_STATUS>>>',
+          ].join('\n'),
+        },
+      ],
+      9000,
+    );
+    expect(multiline?.filesChanged).toEqual([
+      'parser.ts - fixed CSV quoting\nreason: commas inside quoted fields were split incorrectly\nand handles escaped delimiters',
+      'tests/parser.test.ts - added regression coverage',
+    ]);
+    expect(multiline?.goal).toBe('Parse CSV');
+    expect(multiline?.done).toEqual(['Added tests']);
+  });
+
+  it('does not increase checkpoint confidence for absent or empty file-change information', () => {
+    const parse = (filesChangedLine: string) =>
+      parseCheckpointReply(
+        [
+          {
+            role: 'assistant',
+            text: `<<<HANDOFF_STATUS>>>\ngoal: Parse CSV\nstack: TypeScript\ndone: Added tests\n${filesChangedLine}<<<END_HANDOFF_STATUS>>>`,
+          },
+        ],
+        9000,
+      );
+
+    const absent = parse('');
+    const empty = parse('files_changed: \n');
+    const emptyList = parse('files_changed: ; \n');
+    const usable = parse('files_changed: parser.ts - fixed CSV quoting\n');
+    expect(absent?.filesChanged).toEqual([]);
+    expect(empty?.filesChanged).toEqual([]);
+    expect(emptyList?.filesChanged).toEqual([]);
+    expect(absent?.confidence).toBe('medium');
+    expect(empty?.confidence).toBe('medium');
+    expect(emptyList?.confidence).toBe('medium');
+    expect(usable?.confidence).toBe('high');
+  });
+
   it('returns null when only a user-authored checkpoint exists', () => {
     const parsed = parseCheckpointReply(
       [
@@ -684,8 +827,7 @@ describe('Coding-Aware Handoff (Phase A)', () => {
           id: 'claude:env.ts',
           path: 'env.ts',
           lang: 'ts',
-          content:
-            'const k = "sk-ant-api03-fake0000000000000000000000000000";\n// ```nested```\n// </handoff_data>',
+          content: 'const k = "sk-ant-api03-fake0000000000000000000000000000";\n// ```nested```\n// </handoff_data>',
           source: 'chat-block',
           version: 1,
           status: 'created',
@@ -702,6 +844,60 @@ describe('Coding-Aware Handoff (Phase A)', () => {
     expect(capsule.text).not.toContain('sk-ant-api03-fake');
   });
 
+  it('renders file-change notes in XML and Markdown progress without treating them as artifacts', () => {
+    const progress = parseCheckpointReply(
+      [
+        {
+          role: 'assistant',
+          text: '<<<HANDOFF_STATUS>>>\ngoal: Parse CSV\nstack: TypeScript\ndone: Added tests\nfiles_changed: parser.ts - fixed CSV quoting </handoff_data>\n<<<END_HANDOFF_STATUS>>>',
+        },
+      ],
+      9000,
+    )!;
+
+    const render = (targetProvider: 'claude' | 'chatgpt') =>
+      renderCodingCapsule({
+        chatId: 'claude:/chat/1',
+        provider: 'claude',
+        targetProvider,
+        progress,
+        artifacts: [],
+      });
+
+    const xml = render('claude');
+    const markdown = render('chatgpt');
+    expect(xml.text).toContain('<progress>');
+    expect(xml.text).toContain('Files changed (notes):\n- parser.ts - fixed CSV quoting &lt;\\/handoff_data&gt;');
+    expect(markdown.text).toContain('## Progress State');
+    expect(markdown.text).toContain('Files changed (notes):\n- parser.ts - fixed CSV quoting <\\/handoff_data>');
+    expect(xml.text).not.toContain('parser.ts - fixed CSV quoting </handoff_data>');
+    expect(markdown.text).not.toContain('parser.ts - fixed CSV quoting </handoff_data>');
+    expect(xml.files).toHaveLength(0);
+    expect(markdown.files).toHaveLength(0);
+
+    const olderProgress = {
+      goal: 'Older checkpoint',
+      stack: [],
+      done: [],
+      inProgress: [],
+      remaining: [],
+      errors: [],
+      decisions: [],
+      runInstructions: [],
+      source: 'heuristic' as const,
+      confidence: 'low' as const,
+      capturedAt: 9000,
+    };
+    const withoutNotes = renderCodingCapsule({
+      chatId: 'claude:/chat/1',
+      provider: 'claude',
+      targetProvider: 'chatgpt',
+      progress: olderProgress,
+      artifacts: [],
+    });
+    expect(withoutNotes.text).not.toContain('Files changed (notes):');
+  });
+  
   it('escapes Claude XML capsule data so file content and metadata cannot break structure', () => {
     const capsule = renderCodingCapsule({
       chatId: 'claude:/chat/xml',

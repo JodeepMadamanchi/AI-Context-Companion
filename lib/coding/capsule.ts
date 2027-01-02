@@ -38,6 +38,9 @@ function renderProgressBlock(p: ProgressState, xml: boolean): string {
     p.done.length ? `Done:\n${p.done.map((d) => `- ${d}`).join('\n')}` : '',
     p.inProgress.length ? `In progress:\n${p.inProgress.map((d) => `- ${d}`).join('\n')}` : '',
     p.remaining.length ? `Remaining:\n${p.remaining.map((d) => `- ${d}`).join('\n')}` : '',
+    p.filesChanged?.length
+      ? `Files changed (notes):\n${p.filesChanged.map((file) => `- ${escapeDataTags(file)}`).join('\n')}`
+      : '',
     p.errors.length ? `Errors:\n${p.errors.map((e) => `- ${e.summary}`).join('\n')}` : '',
     p.runInstructions.length ? `How to run:\n${p.runInstructions.map((r) => `- ${r}`).join('\n')}` : '',
     p.decisions.length ? `Decisions:\n${p.decisions.map((d) => `- ${d}`).join('\n')}` : '',

@@ -27,6 +27,7 @@ export interface ProgressState {
   done: string[];
   inProgress: string[];
   remaining: string[];
+  filesChanged?: string[];
   errors: Array<{ summary: string; lastCommand?: string }>;
   decisions: string[];
   runInstructions: string[];

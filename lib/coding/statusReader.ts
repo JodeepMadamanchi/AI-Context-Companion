@@ -4,11 +4,29 @@ import type { ProgressState } from './types';
 
 const CHECKPOINT_RE = /<<<HANDOFF_STATUS>>>([\s\S]*?)<<<END_HANDOFF_STATUS>>>/;
 const STALE_MESSAGE_GAP = 4;
+const CHECKPOINT_FIELDS = new Set([
+  'goal',
+  'stack',
+  'done',
+  'in_progress',
+  'remaining',
+  'files_changed',
+  'known_errors',
+  'how_to_run',
+  'decisions',
+]);
 
 const splitList = (val: string): string[] =>
   val
     .split(/\s*[;|]\s*|\n\s*[-*]\s*/)
     .map((s) => s.replace(/^[-*]\s*/, '').trim())
+    .filter(Boolean);
+
+// Shell separators are part of a command; only separate explicit bullet items.
+const splitRunInstructions = (val: string): string[] =>
+  val
+    .split(/\r?\n[ \t]*[-*][ \t]+/)
+    .map((s) => s.replace(/^[-*][ \t]+/, '').trim())
     .filter(Boolean);
 
 export function parseCheckpointReply(
@@ -26,26 +44,46 @@ export function parseCheckpointReply(
     let currentKey = '';
     for (const rawLine of body.split(/\r?\n/)) {
       const kv = rawLine.match(/^([a-z_]+)\s*:\s*(.*)$/i);
-      if (kv) {
-        currentKey = kv[1].toLowerCase();
+      const key = kv?.[1].toLowerCase();
+      if (kv && key && CHECKPOINT_FIELDS.has(key)) {
+        currentKey = key;
         fields[currentKey] = kv[2].trim();
       } else if (currentKey && rawLine.trim()) {
         fields[currentKey] = `${fields[currentKey]}\n${rawLine.trim()}`.trim();
       }
     }
 
-    const parsedCount = Object.values(fields).filter(Boolean).length;
+    const stack = splitList(fields.stack || '');
+    const done = splitList(fields.done || '');
+    const inProgress = splitList(fields.in_progress || '');
+    const remaining = splitList(fields.remaining || '');
+    const filesChanged = splitList(fields.files_changed || '');
+    const errors = splitList(fields.known_errors || '').map((summary) => ({ summary }));
+    const decisions = splitList(fields.decisions || '');
+    const runInstructions = splitRunInstructions(fields.how_to_run || '');
+    const parsedCount = [
+      fields.goal,
+      stack.length,
+      done.length,
+      inProgress.length,
+      remaining.length,
+      filesChanged.length,
+      errors.length,
+      decisions.length,
+      runInstructions.length,
+    ].filter(Boolean).length;
     const messagesSince = messages.length - 1 - i;
 
     return {
       goal: fields.goal || 'Continue coding session',
-      stack: splitList(fields.stack || ''),
-      done: splitList(fields.done || ''),
-      inProgress: splitList(fields.in_progress || ''),
-      remaining: splitList(fields.remaining || ''),
-      errors: splitList(fields.known_errors || '').map((summary) => ({ summary })),
-      decisions: splitList(fields.decisions || ''),
-      runInstructions: splitList(fields.how_to_run || ''),
+      stack,
+      done,
+      inProgress,
+      remaining,
+      filesChanged,
+      errors,
+      decisions,
+      runInstructions,
       source: 'checkpoint-reply',
       confidence: parsedCount >= 4 ? 'high' : 'medium',
       capturedAt: now,
@@ -253,11 +291,7 @@ export function extractHeuristicProgress(
  * Merge checkpoint reply, Claude TurnStatus UI reader, and heuristic fallback.
  * Precedence: checkpoint-reply (high/medium) > ui-reader (medium) > heuristic (low).
  */
-export function readProgressState(
-  conv: Conversation,
-  now: number = Date.now(),
-  uiTasks: string[] = [],
-): ProgressState {
+export function readProgressState(conv: Conversation, now: number = Date.now(), uiTasks: string[] = []): ProgressState {
   const heuristic = extractHeuristicProgress(conv, now);
   const checkpoint = parseCheckpointReply(conv.messages, now);
   if (checkpoint) {

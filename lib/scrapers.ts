@@ -5,21 +5,46 @@ import type { BucketKind, BucketReading } from './usage-types';
 
 const all = (s: string) => Array.from(document.querySelectorAll<HTMLElement>(s));
 
+// Scratch holders toText() adds to body. The conversation observer ignores mutations made only of these.
+const scratchHolders = new WeakSet<Node>();
+export function isScratchRecord(record: MutationRecord): boolean {
+  const nodes = [...Array.from(record.addedNodes), ...Array.from(record.removedNodes)];
+  return nodes.length > 0 && nodes.every((node) => scratchHolders.has(node));
+}
+
 function toText(el: HTMLElement): string {
   const clone = el.cloneNode(true) as HTMLElement;
+  const codeBlocks: { marker: string; markdown: string }[] = [];
+  const markers = new Set<string>();
   clone.querySelectorAll('pre').forEach((pre) => {
     const codeEl = pre.querySelector('code');
     const code = codeEl?.textContent ?? pre.textContent ?? '';
     const lang = codeEl?.className?.match(/language-([a-z0-9_-]+)/i)?.[1] ?? '';
-    pre.replaceWith(document.createTextNode(`\n\`\`\`${lang}\n${code.trim()}\n\`\`\`\n`));
+    let fenceLength = 3;
+    for (const match of code.matchAll(/`{3,}/g)) {
+      fenceLength = Math.max(fenceLength, match[0].length + 1);
+    }
+    const fence = '`'.repeat(fenceLength);
+    const codeEnding = code.endsWith('\n') ? '' : '\n';
+    let marker = `__AICC_CODE_BLOCK_${codeBlocks.length}__`;
+    while (clone.textContent?.includes(marker) || markers.has(marker)) marker += '_';
+    markers.add(marker);
+    codeBlocks.push({ marker, markdown: `${fence}${lang}\n${code}${codeEnding}${fence}` });
+    pre.replaceWith(document.createTextNode(marker));
   });
   const holder = document.createElement('div');
   holder.style.cssText = 'position:fixed;left:-99999px;top:0;opacity:0;pointer-events:none;width:800px';
   holder.appendChild(clone);
+  scratchHolders.add(holder);
   document.body.appendChild(holder);
-  const text = (clone.innerText || clone.textContent || '').trim();
+  let text = (clone.innerText || clone.textContent || '').trim();
   holder.remove();
-  return text;
+  if (codeBlocks.length) {
+    const replacements = new Map(codeBlocks.map(({ marker, markdown }) => [marker, `\n\n${markdown}\n\n`] as const));
+    const pattern = new RegExp([...replacements.keys()].sort((a, b) => b.length - a.length).join('|'), 'g');
+    text = text.replace(pattern, (marker) => replacements.get(marker) ?? marker);
+  }
+  return text.trim();
 }
 
 type Role = Message['role'];
