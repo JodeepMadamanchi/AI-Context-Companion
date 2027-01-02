@@ -58,10 +58,18 @@ export function versionArtifacts(
 ): CodeArtifact[] {
   const byPath = new Map<string, CodeArtifact>();
   for (const art of previous) {
-    byPath.set(art.path, { ...art, status: 'unchanged' });
+    const saved = byPath.get(art.path);
+    byPath.set(art.path, {
+      ...art,
+      version: Math.max(art.version, saved?.version ?? 0),
+      status: 'unchanged',
+    });
   }
 
-  for (const next of incoming) {
+  const latestByPath = new Map<string, CodeArtifact>();
+  for (const next of incoming) latestByPath.set(next.path, next);
+
+  for (const next of latestByPath.values()) {
     const prev = byPath.get(next.path);
     if (!prev) {
       byPath.set(next.path, {
