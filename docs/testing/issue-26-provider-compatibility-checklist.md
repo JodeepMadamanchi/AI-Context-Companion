@@ -82,8 +82,6 @@ For example:
 - `project-a.zip` containing one supported source file: `src/alpha.ts` with sample text "alpha".
 - `project-b.zip` containing two supported source files: `src/beta.ts` and `src/gamma.ts` with unique sample text.
 
-The compatibility report records behaviour observed during an earlier test. This checklist describes the current expected Clear behaviour and should be used for current testing.
-
 ### 7.1 Successful clear
 
 - [ ] Import the first synthetic ZIP (`project-a.zip`).
