@@ -76,12 +76,37 @@ Use a synthetic ZIP project containing `code-handoff-test/main.py`.
 
 ## 7. Clear Testing
 
-- [ ] Generate a Code Handoff capsule.
+Use two small synthetic ZIP archives with different file names and unique sample text (for example `project-a.zip` containing `src/alpha.ts` with sample text "alpha" and `project-b.zip` containing `src/beta.ts` with sample text "beta").
+
+### 7.1 Successful clear
+
+- [ ] Import the first synthetic ZIP (`project-a.zip`).
+- [ ] Verify that the extracted file details appear (for example `src/alpha.ts`).
+- [ ] Verify that the generated capsule appears and includes the first project's content.
+- [ ] Verify that the uploaded ZIP summary is visible.
 - [ ] Click Clear.
-- [ ] Verify that generated capsule details disappear.
-- [ ] Verify that extracted file details disappear.
-- [ ] Verify that target provider controls disappear.
-- [ ] Record whether uploaded ZIP information remains visible.
+- [ ] Verify that the previous project's files, capsule and ZIP summary all disappear.
+- [ ] Verify that the empty state returns (the start-a-handoff guidance is shown).
+- [ ] Verify that target provider, density and attachment preferences are retained; only the previous project's data (files, capsule, ZIP summary) is cleared.
+
+### 7.2 Importing a second ZIP after clear
+
+- [ ] Import the second synthetic ZIP (`project-b.zip`) with a different file name and unique sample text.
+- [ ] Verify that the second project has its own goal and content (for example, the file list and capsule reflect `src/beta.ts` and "beta" only, not the first project).
+- [ ] Verify that the ZIP summary reflects the second archive and no files, capsule details or ZIP summary from the first project remain.
+
+### 7.3 Failed deletion and retry
+
+Deletion failure and retry behaviour are covered by the existing offline tests:
+
+- `tests/code-handoff-clear.test.tsx`
+- `tests/coding-storage.test.ts`
+
+Do not induce a live failure.
+
+- [ ] Confirm that the offline tests cover the retry case: when snapshot deletion fails, the current project stays available for retry.
+- [ ] Verify that clicking Clear again retries the operation successfully.
+- [ ] During manual testing, if a Clear operation fails, verify that the project is still shown    and can be cleared by retrying Clear.
 
 ## 8. Usage Tracking
 
