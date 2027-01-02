@@ -35,6 +35,18 @@ describe('versionArtifacts', () => {
 		expect(saved[0]).toMatchObject({ content: 'export const x = 1;', version: 3, status: 'modified' });
 	});
 
+	it('clears stale change details when an unchanged capture repeats', () => {
+		const saved = versionArtifacts([], capture([1, 2]));
+		const modified = versionArtifacts(saved, capture([1, 2, 3]));
+		expect(modified[0].changeSummary).toBeDefined();
+		expect(modified[0].changedLineRanges).toBeDefined();
+
+		const unchanged = versionArtifacts(modified, capture([1, 2, 3]));
+		expect(unchanged[0]).toMatchObject({ status: 'unchanged', version: 2 });
+		expect(unchanged[0].changeSummary).toBeUndefined();
+		expect(unchanged[0].changedLineRanges).toBeUndefined();
+	});
+
 	it('keeps last duplicate snapshot content and id with the highest version', () => {
 		const first = { ...makeArtifact('old', 4, 'first'), path: 'same.ts' };
 		const last = { ...makeArtifact('saved', 2, 'last'), path: 'same.ts' };

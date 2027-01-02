@@ -272,17 +272,31 @@ describe('Code Handoff clearing', () => {
         'text/html',
       ),
     ).artifacts;
-    const snapshot = { ...chat, artifacts: [{ ...revisions[1], id: 'saved-a', version: 1 }] };
+    const snapshot = {
+      ...chat,
+      artifacts: [
+        {
+          ...revisions[1],
+          id: 'saved-a',
+          version: 1,
+          changeSummary: '+1/-1 lines',
+          changedLineRanges: [{ start: 0, end: 0 }],
+        },
+      ],
+    };
     vi.mocked(tab.askTab).mockResolvedValue({ ...chat, artifacts: revisions });
     vi.mocked(runtime.sendMessage).mockResolvedValue({ snapshot });
     const render = vi.spyOn(capsule, 'renderCodingCapsule');
 
     await click('Capture Code State');
-    await copy();
+    const copied = await copy();
 
     expect(render.mock.lastCall?.[0].artifacts).toMatchObject([
       { id: 'saved-a', content: 'export const x = 2;', version: 1, status: 'unchanged' },
     ]);
+    expect(render.mock.lastCall?.[0].artifacts[0].changeSummary).toBeUndefined();
+    expect(render.mock.lastCall?.[0].artifacts[0].changedLineRanges).toBeUndefined();
+    expect(copied).not.toContain('+1/-1 lines');
   });
 
   it('keeps new success feedback visible when an earlier copy timer expires', async () => {

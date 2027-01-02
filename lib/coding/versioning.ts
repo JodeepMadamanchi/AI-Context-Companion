@@ -63,6 +63,8 @@ export function versionArtifacts(
       ...art,
       version: Math.max(art.version, saved?.version ?? 0),
       status: 'unchanged',
+      changeSummary: undefined,
+      changedLineRanges: undefined,
     });
   }
 
